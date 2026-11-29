@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "ComerciApp · Fase 3",
-    "description": "Endpoints de ComerciApp (Supabase). 1) Llena base_url y anon_key en las variables de la colección. 2) Ejecuta 'Iniciar sesión' (guarda el token). 3) Ejecuta el resto en orden.",
+    "name": "ComerciApp · Fase 3 · Roles y tiendas",
+    "description": "Endpoints de ComerciApp (Supabase).\n1) Llena base_url y anon_key en las variables de la colección.\n2) Pon en email/password la cuenta del Administrador General y ejecuta 'Iniciar sesión'.\n3) Ejecuta en orden: Tiendas → Productos → Precios.\n4) Para comprobar permisos: cambia email/password a un Encargado, vuelve a iniciar sesión y ejecuta la carpeta 'Permisos del encargado'.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -32,6 +32,14 @@
     {
       "key": "producto_id",
       "value": ""
+    },
+    {
+      "key": "tienda_id",
+      "value": ""
+    },
+    {
+      "key": "email_gerente",
+      "value": "encargado@demo.mx"
     }
   ],
   "item": [
@@ -119,6 +127,218 @@
               }
             }
           ]
+        },
+        {
+          "name": "Mi perfil (rol y tienda)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/perfiles?id=eq.{{user_id}}&select=*"
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));",
+                  "const p = pm.response.json()[0];",
+                  "pm.test('Tiene rol', () => pm.expect(['pendiente','gerente','supervisor','admin']).to.include(p.rol));",
+                  "console.log('Rol actual:', p.rol);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tiendas y usuarios (Admin)",
+      "item": [
+        {
+          "name": "Crear tienda",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Prefer",
+                "value": "return=representation"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/tiendas"
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Centro {{$randomInt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('tienda_id', pm.response.json()[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Listar tiendas",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/tiendas?select=*&order=nombre.asc"
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Listar usuarios",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/perfiles?select=*&order=created_at.desc"
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));",
+                  "pm.test('El admin ve a todos', () => pm.expect(pm.response.json().length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Asignar rol de Encargado",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Prefer",
+                "value": "return=representation"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/perfiles?email=eq.{{email_gerente}}"
+            },
+            "description": "El encargado debe haberse registrado antes (POST /auth/v1/signup).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rol\": \"gerente\",\n  \"tienda_id\": \"{{tienda_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Quedó como gerente', () => pm.expect(pm.response.json()[0].rol).to.eql('gerente'));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -153,7 +373,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"id\": \"{{producto_id}}\",\n  \"nombre\": \"Coca-Cola 600ml\",\n  \"codigo_barras\": \"7501055300075\",\n  \"cantidad\": 12,\n  \"stock_minimo\": 5\n}",
+              "raw": "{\n  \"id\": \"{{producto_id}}\",\n  \"nombre\": \"Coca-Cola 600ml\",\n  \"codigo_barras\": \"7501055300075\",\n  \"cantidad\": 12,\n  \"stock_minimo\": 5,\n  \"tienda_id\": \"{{tienda_id}}\",\n  \"categoria\": \"Bebidas\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -178,7 +398,7 @@
                 "exec": [
                   "pm.test('Responde 201', () => pm.response.to.have.status(201));",
                   "const p = pm.response.json()[0];",
-                  "pm.test('Se asignó al usuario de la sesión', () => pm.expect(p.usuario_id).to.eql(pm.collectionVariables.get('user_id')));"
+                  "pm.test('Se crea en borrador', () => pm.expect(p.estado).to.eql('pendiente_precio'));"
                 ]
               }
             }
@@ -333,7 +553,7 @@
             "description": "PUT exige el registro completo: todas las columnas de la tabla, incluidos id, usuario_id y created_at. Para cambios parciales usa PATCH.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"id\": \"{{producto_id}}\",\n  \"usuario_id\": \"{{user_id}}\",\n  \"nombre\": \"Coca-Cola 600ml retornable\",\n  \"codigo_barras\": \"7501055300075\",\n  \"cantidad\": 12,\n  \"stock_minimo\": 5,\n  \"foto_url\": null,\n  \"updated_at\": \"2026-11-28T12:00:00Z\",\n  \"created_at\": \"2026-11-28T12:00:00Z\"\n}",
+              "raw": "{\n  \"id\": \"{{producto_id}}\",\n  \"usuario_id\": \"{{user_id}}\",\n  \"nombre\": \"Coca-Cola 600ml retornable\",\n  \"codigo_barras\": \"7501055300075\",\n  \"cantidad\": 12,\n  \"stock_minimo\": 5,\n  \"foto_url\": null,\n  \"updated_at\": \"2026-11-28T12:00:00Z\",\n  \"created_at\": \"2026-11-28T12:00:00Z\",\n  \"tienda_id\": \"{{tienda_id}}\",\n  \"categoria\": \"Bebidas\",\n  \"precio_venta\": null,\n  \"estado\": \"pendiente_precio\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -435,41 +655,6 @@
           ]
         },
         {
-          "name": "Eliminar producto (DELETE)",
-          "request": {
-            "method": "DELETE",
-            "header": [
-              {
-                "key": "apikey",
-                "value": "{{anon_key}}"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{access_token}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/rest/v1/productos?id=eq.{{producto_id}}"
-            },
-            "description": ""
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Responde 204', () => pm.response.to.have.status(204));"
-                ]
-              }
-            }
-          ]
-        },
-        {
           "name": "Sin token no se ven productos (RLS)",
           "request": {
             "method": "GET",
@@ -509,6 +694,481 @@
                 "exec": [
                   "pm.test('Responde 200', () => pm.response.to.have.status(200));",
                   "pm.test('Lista vacía sin sesión', () => pm.expect(pm.response.json()).to.eql([]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Precios y ganancias (Admin)",
+      "item": [
+        {
+          "name": "Pendientes de precio",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/productos?estado=eq.pendiente_precio&select=*"
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Activar sin precio (debe fallar)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/productos?id=eq.{{producto_id}}"
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"activo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('La base de datos lo rechaza', () => pm.expect(pm.response.code).to.be.oneOf([400, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poner precio y activar",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Prefer",
+                "value": "return=representation"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/productos?id=eq.{{producto_id}}"
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"precio_venta\": 18.5,\n  \"estado\": \"activo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Queda activo', () => pm.expect(pm.response.json()[0].estado).to.eql('activo'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Guardar costo",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Prefer",
+                "value": "resolution=merge-duplicates"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/producto_costos"
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"producto_id\": \"{{producto_id}}\",\n  \"precio_costo\": 12\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Costos (para ganancias)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/producto_costos?select=*"
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Limpieza (Admin)",
+      "item": [
+        {
+          "name": "Eliminar producto (DELETE)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/productos?id=eq.{{producto_id}}"
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Permisos del encargado (iniciar sesión como encargado)",
+      "item": [
+        {
+          "name": "Encargado: crear con precio queda en borrador",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Prefer",
+                "value": "return=representation"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/productos"
+            },
+            "description": "La tienda se asigna sola: la del encargado.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Prueba encargado\",\n  \"cantidad\": 3,\n  \"precio_venta\": 99,\n  \"estado\": \"activo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 201', () => pm.response.to.have.status(201));",
+                  "const p = pm.response.json()[0];",
+                  "pm.test('Sin precio y en borrador', () => { pm.expect(p.precio_venta).to.eql(null); pm.expect(p.estado).to.eql('pendiente_precio'); });",
+                  "pm.collectionVariables.set('producto_id', p.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Encargado: poner precio (debe fallar)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/productos?id=eq.{{producto_id}}"
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"precio_venta\": 20\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rechazado por la base de datos', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Encargado: ver costos (lista vacía)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/producto_costos?select=*"
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));",
+                  "pm.test('No ve costos', () => pm.expect(pm.response.json()).to.eql([]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Encargado: restar 1 pieza",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/rpc/registrar_movimiento"
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"p_id\": \"{{$guid}}\",\n  \"p_producto_id\": \"{{producto_id}}\",\n  \"p_delta\": -1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Encargado: eliminar (no borra nada)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "apikey",
+                "value": "{{anon_key}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Prefer",
+                "value": "return=representation"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/rest/v1/productos?id=eq.{{producto_id}}"
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('No se borró', () => pm.expect(pm.response.json()).to.eql([]));"
                 ]
               }
             }

@@ -12,6 +12,7 @@
  * Esta clase no depende de React ni de Ionic: se puede probar con dependencias falsas.
  */
 import type { CambiosProducto, DatosProducto, Producto, ProductoVista } from '../models/producto';
+import { permisos, type Rol, type Tienda } from '../models/perfil';
 import type { ProductosApi } from './productosApi';
 import type { AlmacenLocal } from './almacenLocal';
 import type { MonitorRed } from './red';
@@ -27,6 +28,7 @@ export type Operacion =
   | { opId: string; tipo: 'editar'; productoId: string; cambios: CambiosProducto; updatedAt: string }
   | { opId: string; tipo: 'movimiento'; productoId: string; delta: number; realizadoEn: string }
   | { opId: string; tipo: 'foto'; productoId: string; dataUrl: string; updatedAt: string }
+  | { opId: string; tipo: 'costo'; productoId: string; precioCosto: number; updatedAt: string }
   | { opId: string; tipo: 'eliminar'; productoId: string };
 
 const idProducto = (op: Operacion) => (op.tipo === 'crear' ? op.producto.id : op.productoId);
@@ -52,6 +54,9 @@ export const aplicarCola = (servidor: Producto[], cola: Operacion[]): ProductoVi
       case 'foto':
         if (p) mapa.set(id, { ...p, foto_local: op.dataUrl, pendiente: true });
         break;
+      case 'costo':
+        if (p) mapa.set(id, { ...p, precio_costo: op.precioCosto, pendiente: true });
+        break;
       case 'eliminar':
         mapa.delete(id);
         break;
@@ -65,7 +70,10 @@ export const aplicarCola = (servidor: Producto[], cola: Operacion[]): ProductoVi
 /* ------------------------------------------------------------------ */
 
 export interface EstadoInventario {
+  /** Todos los productos que el rol puede ver (activos y en borrador). */
   productos: ProductoVista[];
+  /** Tiendas visibles para el rol (para nombres y filtros). */
+  tiendas: Tienda[];
   /** Primera carga sin nada guardado en el celular → mostrar skeleton. */
   cargaInicial: boolean;
   sincronizando: boolean;
@@ -96,9 +104,20 @@ export interface Dependencias {
 
 type Motivo = 'local' | 'reconexion' | 'manual' | 'inicio';
 
+/** Quién usa el inventario: define qué acciones se permiten y en qué tienda se crea. */
+export interface ContextoUsuario {
+  rol: Rol;
+  tiendaId: string | null;
+}
+
+const sinPermiso = (accion: string) => new ErrorApi(`Tu rol no permite ${accion}.`, false, '42501');
+
 export class InventarioService {
   private servidor: Producto[] = [];
+  private tiendas: Tienda[] = [];
   private cola: Operacion[] = [];
+  /** Pendientes de precio ya avisados al admin (null = aún no se carga la lista). */
+  private pendientesAvisados: Set<string> | null = null;
   private conectado = true;
   private cargaInicial = true;
   private sincronizando = false;
@@ -118,8 +137,16 @@ export class InventarioService {
   /** Evita que un iniciar() viejo siga corriendo tras detener() (React StrictMode monta dos veces). */
   private generacion = 0;
 
-  constructor(private readonly usuarioId: string, private readonly deps: Dependencias) {
+  constructor(
+    private readonly usuarioId: string,
+    private readonly deps: Dependencias,
+    private readonly contexto: ContextoUsuario = { rol: 'admin', tiendaId: null }
+  ) {
     this.ahora = deps.ahora ?? (() => new Date().toISOString());
+  }
+
+  private get puede() {
+    return permisos(this.contexto.rol);
   }
 
   /* ---------------- Ciclo de vida ---------------- */
@@ -134,11 +161,13 @@ export class InventarioService {
     const servidor = await almacen.leer<Producto[]>(this.clave('productos'), []);
     const cola = await almacen.leer<Operacion[]>(this.clave('cola'), []);
     const ultima = await almacen.leer<string | null>(this.clave('ultimaSync'), null);
+    const tiendas = await almacen.leer<Tienda[]>(this.clave('tiendas'), []);
     const conectado = await red.conectado();
     if (gen !== this.generacion) return;
     this.servidor = servidor;
     this.cola = cola;
     this.ultimaSincronizacion = ultima;
+    this.tiendas = tiendas;
     // Si ya había datos guardados, se muestran de inmediato (sin skeleton)
     this.cargaInicial = this.servidor.length === 0 && this.ultimaSincronizacion === null;
     this.conectado = conectado;
@@ -186,7 +215,7 @@ export class InventarioService {
 
   /** Borra los datos locales de este usuario (al cerrar sesión). */
   async borrarDatosLocales() {
-    await Promise.all(['productos', 'cola', 'ultimaSync'].map(n => this.deps.almacen.borrar(this.clave(n))));
+    await Promise.all(['productos', 'cola', 'ultimaSync', 'tiendas'].map(n => this.deps.almacen.borrar(this.clave(n))));
   }
 
   /* ---------------- Suscripciones ---------------- */
@@ -205,6 +234,7 @@ export class InventarioService {
   estado(): EstadoInventario {
     return {
       productos: aplicarCola(this.servidor, this.cola),
+      tiendas: this.tiendas,
       cargaInicial: this.cargaInicial,
       sincronizando: this.sincronizando,
       conectado: this.conectado,
@@ -239,23 +269,38 @@ export class InventarioService {
   }
 
   async crear(datos: DatosProducto, fotoDataUrl?: string | null): Promise<ResultadoGuardado> {
+    if (!this.puede.editarProductos) throw sinPermiso('agregar productos');
+    const tiendaId = this.contexto.rol === 'admin' ? datos.tienda_id ?? this.contexto.tiendaId : this.contexto.tiendaId;
+    if (!tiendaId) throw new ErrorApi('Elige la tienda del producto.', false, '23514');
+
     const ahora = this.ahora();
+    // Solo el admin pone precio. Lo que crea el gerente queda en borrador (pendiente_precio):
+    // no se vende ni aparece en el inventario hasta que el admin lo active.
+    const precio = this.puede.gestionarPrecios && datos.precio_venta != null && datos.precio_venta > 0 ? datos.precio_venta : null;
     const producto: Producto = {
       id: nuevoId(),
+      tienda_id: tiendaId,
       nombre: datos.nombre.trim(),
       codigo_barras: datos.codigo_barras?.trim() || null,
+      categoria: datos.categoria?.trim() || null,
       cantidad: Math.max(0, Math.trunc(datos.cantidad)),
       stock_minimo: Math.max(0, Math.trunc(datos.stock_minimo)),
       foto_url: null,
+      precio_venta: precio,
+      estado: precio != null ? 'activo' : 'pendiente_precio',
       updated_at: ahora,
-      created_at: ahora
+      created_at: ahora,
+      usuario_id: this.usuarioId
     };
     const ops: Operacion[] = [{ opId: nuevoId(), tipo: 'crear', producto }];
+    if (this.puede.gestionarPrecios && datos.precio_costo != null)
+      ops.push({ opId: nuevoId(), tipo: 'costo', productoId: producto.id, precioCosto: datos.precio_costo, updatedAt: ahora });
     if (fotoDataUrl) ops.push({ opId: nuevoId(), tipo: 'foto', productoId: producto.id, dataUrl: fotoDataUrl, updatedAt: ahora });
     return this.encolar(...ops);
   }
 
   async editar(id: string, datos: DatosProducto, fotoDataUrl?: string | null): Promise<ResultadoGuardado> {
+    if (!this.puede.editarProductos) throw sinPermiso('editar productos');
     const actual = this.buscar(id);
     if (!actual) throw new ErrorApi('El producto ya no existe.', false, 'P0002');
     const ahora = this.ahora();
@@ -264,10 +309,22 @@ export class InventarioService {
     const cambios: CambiosProducto = {};
     const nombre = datos.nombre.trim();
     const codigo = datos.codigo_barras?.trim() || null;
+    const categoria = datos.categoria?.trim() || null;
     if (nombre !== actual.nombre) cambios.nombre = nombre;
     if (codigo !== actual.codigo_barras) cambios.codigo_barras = codigo;
+    if (categoria !== actual.categoria) cambios.categoria = categoria;
     if (datos.stock_minimo !== actual.stock_minimo) cambios.stock_minimo = Math.max(0, Math.trunc(datos.stock_minimo));
+
+    if (this.puede.gestionarPrecios && datos.precio_venta !== undefined) {
+      const precio = datos.precio_venta != null && datos.precio_venta > 0 ? datos.precio_venta : null;
+      if (precio == null && actual.estado === 'activo')
+        throw new ErrorApi('Un producto activo necesita precio de venta.', false, '23514');
+      if (precio !== actual.precio_venta) cambios.precio_venta = precio;
+    }
     if (Object.keys(cambios).length) ops.push({ opId: nuevoId(), tipo: 'editar', productoId: id, cambios, updatedAt: ahora });
+
+    if (this.puede.gestionarPrecios && datos.precio_costo != null && datos.precio_costo !== actual.precio_costo)
+      ops.push({ opId: nuevoId(), tipo: 'costo', productoId: id, precioCosto: datos.precio_costo, updatedAt: ahora });
 
     // La cantidad se manda como movimiento para que se sume con otros dispositivos
     const delta = Math.trunc(datos.cantidad) - actual.cantidad;
@@ -279,7 +336,22 @@ export class InventarioService {
     return this.encolar(...ops);
   }
 
+  /** El admin pone precio (y costo) a un borrador y lo deja listo para vender. */
+  async activar(id: string, precioVenta: number, precioCosto?: number | null): Promise<ResultadoGuardado> {
+    if (!this.puede.gestionarPrecios) throw sinPermiso('poner precios ni activar productos');
+    const actual = this.buscar(id);
+    if (!actual) throw new ErrorApi('El producto ya no existe.', false, 'P0002');
+    if (!(precioVenta > 0)) throw new ErrorApi('Escribe un precio de venta mayor a 0.', false, '23514');
+    const ahora = this.ahora();
+    const ops: Operacion[] = [
+      { opId: nuevoId(), tipo: 'editar', productoId: id, cambios: { precio_venta: precioVenta, estado: 'activo' }, updatedAt: ahora }
+    ];
+    if (precioCosto != null) ops.push({ opId: nuevoId(), tipo: 'costo', productoId: id, precioCosto, updatedAt: ahora });
+    return this.encolar(...ops);
+  }
+
   async ajustar(id: string, delta: number): Promise<ResultadoGuardado> {
+    if (!this.puede.ajustarStock) throw sinPermiso('actualizar el stock');
     const actual = this.buscar(id);
     if (!actual || delta === 0) return { enServidor: true };
     if (actual.cantidad + delta < 0) return { enServidor: true };
@@ -287,6 +359,7 @@ export class InventarioService {
   }
 
   async eliminar(id: string): Promise<ResultadoGuardado> {
+    if (!this.puede.eliminarProductos) throw sinPermiso('eliminar productos');
     // Si el alta nunca salió del celular, basta con olvidarla (salvo que se esté enviando justo ahora)
     const altaEnVuelo = this.enVuelo?.tipo === 'crear' && this.enVuelo.producto.id === id;
     const nuncaSubido = !altaEnVuelo && this.cola.some(o => o.tipo === 'crear' && o.producto.id === id);
@@ -378,7 +451,7 @@ export class InventarioService {
       case 'editar': {
         const r = await api.actualizar(op.productoId, op.cambios, op.updatedAt);
         if (r) {
-          this.actualizarServidor(op.productoId, () => r);
+          this.actualizarServidor(op.productoId, p => ({ ...r, precio_costo: p?.precio_costo ?? null }));
         } else if (await api.obtener(op.productoId)) {
           const nombre = this.buscar(op.productoId)?.nombre ?? 'Un producto';
           this.aviso('info', `«${nombre}» tenía un cambio más reciente en otro dispositivo; se conservó ese.`);
@@ -396,9 +469,15 @@ export class InventarioService {
         return;
       }
       case 'foto': {
-        const url = await api.subirFoto(op.productoId, op.dataUrl);
+        const tienda = this.buscar(op.productoId)?.tienda_id ?? this.contexto.tiendaId ?? 'sin-tienda';
+        const url = await api.subirFoto(tienda, op.productoId, op.dataUrl);
         const r = await api.actualizar(op.productoId, { foto_url: url }, op.updatedAt);
-        if (r) this.actualizarServidor(op.productoId, () => r);
+        if (r) this.actualizarServidor(op.productoId, p => ({ ...r, precio_costo: p?.precio_costo ?? null }));
+        return;
+      }
+      case 'costo': {
+        await api.guardarCosto(op.productoId, op.precioCosto, op.updatedAt);
+        this.actualizarServidor(op.productoId, p => (p ? { ...p, precio_costo: op.precioCosto } : null));
         return;
       }
       case 'eliminar': {
@@ -425,10 +504,18 @@ export class InventarioService {
     if (!this.conectado) return;
     const versionInicial = this.version;
     try {
-      const lista = await this.deps.api.listar();
+      const { api } = this.deps;
+      const [lista, tiendas, costos] = await Promise.all([
+        api.listar(),
+        api.listarTiendas(),
+        this.puede.gestionarPrecios ? api.listarCostos() : Promise.resolve({} as Record<string, number>)
+      ]);
       // Si mientras tanto se envió otro cambio, esta lista ya está vieja: se descarta
       if (this.version !== versionInicial) return void (await this.refrescar());
-      this.servidor = lista;
+      this.servidor = lista.map(p => ({ ...p, precio_costo: costos[p.id] ?? null }));
+      this.tiendas = tiendas;
+      await this.deps.almacen.guardar(this.clave('tiendas'), tiendas);
+      this.avisarPendientes();
       this.ultimaSincronizacion = this.ahora();
       await this.persistirServidor();
       await this.deps.almacen.guardar(this.clave('ultimaSync'), this.ultimaSincronizacion);
@@ -437,6 +524,22 @@ export class InventarioService {
     } finally {
       this.emitir();
     }
+  }
+
+  /** Al Administrador le avisa de los productos nuevos que esperan precio. */
+  private avisarPendientes() {
+    if (!this.puede.gestionarPrecios) return;
+    const pendientes = this.servidor.filter(p => p.estado === 'pendiente_precio');
+    if (this.pendientesAvisados === null) {
+      if (pendientes.length)
+        this.aviso('info', `Hay ${pendientes.length} ${pendientes.length === 1 ? 'producto pendiente' : 'productos pendientes'} de precio.`);
+    } else {
+      // Los que creó el propio admin en este dispositivo no se avisan
+      const nuevos = pendientes.filter(p => !this.pendientesAvisados!.has(p.id) && p.usuario_id !== this.usuarioId);
+      if (nuevos.length === 1) this.aviso('info', `Nuevo producto pendiente de precio: ${nuevos[0].nombre}`);
+      else if (nuevos.length > 1) this.aviso('info', `${nuevos.length} productos nuevos pendientes de precio.`);
+    }
+    this.pendientesAvisados = new Set(pendientes.map(p => p.id));
   }
 
   private persistirCola() {

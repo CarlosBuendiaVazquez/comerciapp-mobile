@@ -3,6 +3,7 @@ import { IonHeader, IonIcon, IonToolbar, useIonAlert } from '@ionic/react';
 import { logOutOutline, cubeOutline } from 'ionicons/icons';
 import { useAuth } from '../context/AuthContext';
 import { useInventario } from '../context/InventarioContext';
+import { NOMBRE_ROL } from '../models/perfil';
 import { limpiarAlmacenamientoLocal } from '../utils/limpiarSesion';
 
 interface Props {
@@ -13,7 +14,8 @@ interface Props {
 /** Encabezado con el correo del usuario y botón "Salir" (con texto, no solo ícono). */
 const AppHeader: React.FC<Props> = ({ seccion, icono = cubeOutline }) => {
   const { session, cerrarSesion } = useAuth();
-  const { estado, servicio } = useInventario();
+  const { estado, servicio, perfil, nombreTienda } = useInventario();
+  const subtitulo = perfil.rol === 'gerente' ? `${NOMBRE_ROL.gerente} · ${nombreTienda(perfil.tienda_id)}` : NOMBRE_ROL[perfil.rol];
   const [alerta] = useIonAlert();
 
   const salir = async () => {
@@ -44,8 +46,13 @@ const AppHeader: React.FC<Props> = ({ seccion, icono = cubeOutline }) => {
             </div>
             <div style={{ minWidth: 0 }}>
               <h1 className="ca-header__titulo">{seccion}</h1>
-              <span className="ca-header__sub" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {session?.user.email}
+              <span
+                className="ca-header__sub"
+                style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                title={session?.user.email}
+                data-testid="rol-usuario"
+              >
+                {subtitulo}
               </span>
             </div>
           </div>

@@ -3,6 +3,7 @@ import { limpiarAlmacenamientoLocal } from './limpiarSesion';
 import { validarProducto } from '../components/ProductoFormModal';
 import { estadoStock } from '../models/producto';
 import { nuevoId } from './id';
+import { leerPrecio } from './formato';
 
 test('cerrar sesión borra localStorage y sessionStorage', async () => {
   localStorage.setItem('sb-proyecto-auth-token', '{"access_token":"x"}');
@@ -13,7 +14,7 @@ test('cerrar sesión borra localStorage y sessionStorage', async () => {
 });
 
 test('validación del formulario de producto', () => {
-  const base = { nombre: 'Pan', codigo_barras: '', cantidad: '3', stock_minimo: '5' };
+  const base = { nombre: 'Pan', codigo_barras: '', categoria: '', cantidad: '3', stock_minimo: '5', tienda_id: '', precio_venta: '', precio_costo: '' };
   expect(validarProducto(base)).toEqual({});
   expect(validarProducto({ ...base, nombre: '  ' }).nombre).toBeTruthy();
   expect(validarProducto({ ...base, cantidad: '-1' }).cantidad).toBeTruthy();
@@ -21,6 +22,21 @@ test('validación del formulario de producto', () => {
   expect(validarProducto({ ...base, stock_minimo: '' }).stock_minimo).toBeTruthy();
   expect(validarProducto({ ...base, codigo_barras: '7501055300075' }).codigo_barras).toBeUndefined();
   expect(validarProducto({ ...base, codigo_barras: 'ab' }).codigo_barras).toBeTruthy();
+  // El gerente nunca ve ni valida precios
+  expect(validarProducto({ ...base, precio_venta: 'abc' })).toEqual({});
+  // Administrador
+  expect(validarProducto(base, { esAdmin: true, nuevo: true }).tienda_id).toBeTruthy();
+  expect(validarProducto({ ...base, tienda_id: 't1', precio_venta: '18,50', precio_costo: '$12' }, { esAdmin: true, nuevo: true })).toEqual({});
+  expect(validarProducto({ ...base, precio_venta: 'abc' }, { esAdmin: true }).precio_venta).toBeTruthy();
+  expect(validarProducto({ ...base, precio_venta: '' }, { esAdmin: true, activo: true }).precio_venta).toMatch(/activo/);
+});
+
+test('leer precios escritos de distintas formas', () => {
+  expect(leerPrecio('18.50')).toBe(18.5);
+  expect(leerPrecio('18,5')).toBe(18.5);
+  expect(leerPrecio('$ 20')).toBe(20);
+  expect(leerPrecio('')).toBeNull();
+  expect(leerPrecio('abc')).toBeNaN();
 });
 
 test('estado de stock', () => {

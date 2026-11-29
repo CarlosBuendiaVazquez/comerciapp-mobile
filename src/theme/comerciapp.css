@@ -252,3 +252,23 @@ ion-tab-button ion-icon { font-size: 26px; }
 
 /* Barra inferior con contador */
 ion-tab-button ion-badge { --background: var(--ca-rojo); --color: #fff; font-size: 12px; }
+
+/* =========================================================
+   Roles, tiendas y precios
+   ========================================================= */
+.ca-producto__meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.ca-producto__meta ion-icon { vertical-align: -2px; }
+.ca-producto__precio { display: inline-flex; align-items: center; gap: 4px; }
+.ca-badge--borrador { background: #fef3c7; color: #92400e; }
+.ca-badge ion-icon { font-size: 15px; }
+.ca-activar { display: flex; flex-direction: column; gap: 10px; border-top: 2px dashed var(--ca-borde); padding-top: 14px; }
+.ca-usuarios { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.ca-usuario { border: 2px solid var(--ca-fondo); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.ca-usuario--espera { border-color: #fde68a; background: #fffbeb; }
+.ca-enlace { background: none; border: none; padding: 0 0 0 6px; color: inherit; font: inherit; font-weight: 800; text-decoration: underline; cursor: pointer; min-height: 44px; }
+.ca-btn--exito ion-spinner, .ca-btn--primario ion-spinner { color: #fff; }
+
+/* Barra con 5 pestañas (Administrador): que quepan en 360–390 px sin cortarse */
+ion-tab-button { min-width: 0; flex: 1 1 0; --padding-start: 2px; --padding-end: 2px; }
+.ca-tabs-compactas ion-tab-button { font-size: 12px; letter-spacing: -0.1px; }
+.ca-tabs-compactas ion-tab-button ion-icon { font-size: 24px; }

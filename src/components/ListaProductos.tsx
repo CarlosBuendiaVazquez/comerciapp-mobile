@@ -1,13 +1,29 @@
 import React from 'react';
 import { IonIcon, IonSkeletonText, useIonAlert, useIonToast } from '@ionic/react';
-import { addOutline, removeOutline, createOutline, trashOutline, cubeOutline, imageOutline, cloudUploadOutline } from 'ionicons/icons';
+import {
+  addOutline,
+  removeOutline,
+  createOutline,
+  trashOutline,
+  cubeOutline,
+  imageOutline,
+  cloudUploadOutline,
+  storefrontOutline,
+  pricetagOutline,
+  hourglassOutline
+} from 'ionicons/icons';
 import { estadoStock, type ProductoVista } from '../models/producto';
 import { useInventario } from '../context/InventarioContext';
+import { moneda } from '../utils/formato';
 
 interface Props {
   productos: ProductoVista[];
   vacio: React.ReactNode;
-  onEditar: (p: ProductoVista) => void;
+  onEditar?: (p: ProductoVista) => void;
+  /** Muestra a qué tienda pertenece cada producto (vista de varias tiendas). */
+  mostrarTienda?: boolean;
+  /** Contenido extra al final de cada tarjeta (p. ej. el formulario de precio del admin). */
+  extra?: (p: ProductoVista) => React.ReactNode;
 }
 
 const ETIQUETA = { ok: 'Suficiente', bajo: 'Stock bajo', agotado: 'Agotado' } as const;
@@ -28,8 +44,8 @@ export const ListaSkeleton: React.FC = () => (
   </ul>
 );
 
-const ListaProductos: React.FC<Props> = ({ productos, vacio, onEditar }) => {
-  const { servicio } = useInventario();
+const ListaProductos: React.FC<Props> = ({ productos, vacio, onEditar, mostrarTienda, extra }) => {
+  const { servicio, puede, nombreTienda } = useInventario();
   const [alerta] = useIonAlert();
   const [toast] = useIonToast();
 
@@ -39,7 +55,7 @@ const ListaProductos: React.FC<Props> = ({ productos, vacio, onEditar }) => {
   const confirmarEliminar = (p: ProductoVista) =>
     alerta({
       header: '¿Eliminar producto?',
-      message: `Se borrará «${p.nombre}» del inventario. Esta acción no se puede deshacer.`,
+      message: `Se borrará «${p.nombre}» del inventario de ${nombreTienda(p.tienda_id)}. Esta acción no se puede deshacer.`,
       buttons: [
         { text: 'Cancelar', role: 'cancel' },
         {
@@ -76,8 +92,9 @@ const ListaProductos: React.FC<Props> = ({ productos, vacio, onEditar }) => {
       {productos.map(p => {
         const est = estadoStock(p);
         const foto = p.foto_local ?? p.foto_url;
+        const borrador = p.estado === 'pendiente_precio';
         return (
-          <li key={p.id} className={`ca-producto ${est !== 'ok' ? 'ca-producto--bajo' : ''}`} data-testid="producto">
+          <li key={p.id} className={`ca-producto ${est !== 'ok' && !borrador ? 'ca-producto--bajo' : ''}`} data-testid="producto">
             <div className="ca-producto__fila">
               <div className="ca-foto">
                 {foto ? <img src={foto} alt="" loading="lazy" /> : <IonIcon icon={imageOutline} aria-hidden="true" />}
@@ -85,8 +102,27 @@ const ListaProductos: React.FC<Props> = ({ productos, vacio, onEditar }) => {
               <div className="ca-producto__info">
                 <div className="ca-producto__cab">
                   <h3 className="ca-producto__nombre">{p.nombre}</h3>
-                  <span className={`ca-badge ca-badge--${est}`}>{ETIQUETA[est]}</span>
+                  {borrador ? (
+                    <span className="ca-badge ca-badge--borrador">
+                      <IonIcon icon={hourglassOutline} aria-hidden="true" /> Sin precio
+                    </span>
+                  ) : (
+                    <span className={`ca-badge ca-badge--${est}`}>{ETIQUETA[est]}</span>
+                  )}
                 </div>
+                <p className="ca-producto__meta">
+                  {p.precio_venta != null && (
+                    <span className="ca-producto__precio">
+                      <IonIcon icon={pricetagOutline} aria-hidden="true" /> {moneda.format(p.precio_venta)}
+                    </span>
+                  )}
+                  {p.categoria && <span>{p.categoria}</span>}
+                  {mostrarTienda && (
+                    <span>
+                      <IonIcon icon={storefrontOutline} aria-hidden="true" /> {nombreTienda(p.tienda_id)}
+                    </span>
+                  )}
+                </p>
                 {p.codigo_barras && <p className="ca-producto__codigo">Código {p.codigo_barras}</p>}
                 {p.pendiente && (
                   <span className="ca-pendiente">
@@ -97,33 +133,47 @@ const ListaProductos: React.FC<Props> = ({ productos, vacio, onEditar }) => {
             </div>
 
             <div className="ca-producto__acciones">
-              <div className="ca-stepper">
-                <button
-                  className="menos"
-                  onClick={() => servicio.ajustar(p.id, -1).catch(error)}
-                  disabled={p.cantidad === 0}
-                  aria-label={`Quitar una pieza de ${p.nombre}`}
-                >
-                  <IonIcon icon={removeOutline} aria-hidden="true" />
-                </button>
-                <div className="ca-stepper__valor" aria-live="polite">
-                  <span className="ca-stepper__num" data-testid="cantidad">{p.cantidad}</span>
-                  <span className="ca-stepper__unidad">mín. {p.stock_minimo}</span>
+              {puede.ajustarStock ? (
+                <div className="ca-stepper">
+                  <button
+                    className="menos"
+                    onClick={() => servicio.ajustar(p.id, -1).catch(error)}
+                    disabled={p.cantidad === 0}
+                    aria-label={`Quitar una pieza de ${p.nombre}`}
+                  >
+                    <IonIcon icon={removeOutline} aria-hidden="true" />
+                  </button>
+                  <div className="ca-stepper__valor" aria-live="polite">
+                    <span className="ca-stepper__num" data-testid="cantidad">{p.cantidad}</span>
+                    <span className="ca-stepper__unidad">mín. {p.stock_minimo}</span>
+                  </div>
+                  <button className="mas" onClick={() => servicio.ajustar(p.id, 1).catch(error)} aria-label={`Agregar una pieza de ${p.nombre}`}>
+                    <IonIcon icon={addOutline} aria-hidden="true" />
+                  </button>
                 </div>
-                <button className="mas" onClick={() => servicio.ajustar(p.id, 1).catch(error)} aria-label={`Agregar una pieza de ${p.nombre}`}>
-                  <IonIcon icon={addOutline} aria-hidden="true" />
-                </button>
-              </div>
+              ) : (
+                <div className="ca-stepper__valor" style={{ textAlign: 'left' }}>
+                  <span className="ca-stepper__num" data-testid="cantidad">{p.cantidad}</span>
+                  <span className="ca-stepper__unidad">piezas · mín. {p.stock_minimo}</span>
+                </div>
+              )}
 
-              <div className="ca-producto__botones">
-                <button className="ca-btn ca-btn--secundario ca-btn--chico" onClick={() => onEditar(p)} aria-label={`Editar ${p.nombre}`}>
-                  <IonIcon icon={createOutline} aria-hidden="true" /> Editar
-                </button>
-                <button className="ca-btn ca-btn--peligro ca-btn--chico" onClick={() => confirmarEliminar(p)} aria-label={`Eliminar ${p.nombre}`}>
-                  <IonIcon icon={trashOutline} aria-hidden="true" />
-                </button>
-              </div>
+              {(puede.editarProductos || puede.eliminarProductos) && (
+                <div className="ca-producto__botones">
+                  {puede.editarProductos && onEditar && (
+                    <button className="ca-btn ca-btn--secundario ca-btn--chico" onClick={() => onEditar(p)} aria-label={`Editar ${p.nombre}`}>
+                      <IonIcon icon={createOutline} aria-hidden="true" /> Editar
+                    </button>
+                  )}
+                  {puede.eliminarProductos && (
+                    <button className="ca-btn ca-btn--peligro ca-btn--chico" onClick={() => confirmarEliminar(p)} aria-label={`Eliminar ${p.nombre}`}>
+                      <IonIcon icon={trashOutline} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
+            {extra?.(p)}
           </li>
         );
       })}

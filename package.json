@@ -10,7 +10,7 @@
     "test.e2e": "cypress run",
     "test.unit": "vitest",
     "lint": "eslint",
-    "test.db": "node supabase/tests/fase3.check.mjs"
+    "test.db": "node supabase/tests/fase3.check.mjs && node supabase/tests/roles.check.mjs"
   },
   "dependencies": {
     "@capacitor/app": "8.1.2",

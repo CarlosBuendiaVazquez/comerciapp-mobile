@@ -5,12 +5,22 @@ import { ErrorApi } from './errores';
 import type { ProductosApi } from './productosApi';
 import type { MonitorRed } from './red';
 import type { Producto } from '../models/producto';
+import type { Rol } from '../models/perfil';
+
+/** Producto de prueba con todos los campos. */
+const prod = (p: Partial<Producto> & Pick<Producto, 'id' | 'nombre'>): Producto => ({
+  tienda_id: 't1', codigo_barras: null, categoria: null, cantidad: 0, stock_minimo: 5, foto_url: null,
+  precio_venta: null, estado: 'pendiente_precio', updated_at: '2026-11-28T00:00:00Z', ...p
+});
 
 /* ------------------------------------------------------------------ */
 /* Servidor falso: se comporta como Supabase (incluida la idempotencia) */
 /* ------------------------------------------------------------------ */
 const crearServidor = () => {
   const filas = new Map<string, Producto>();
+  const costos = new Map<string, number>();
+  /** Rol de quien llama: emula las reglas de la base de datos. */
+  let rolServidor: Rol = 'admin';
   const movimientos = new Set<string>();
   let online = true;
   const llamadas: string[] = [];
@@ -32,12 +42,17 @@ const crearServidor = () => {
     async crear(p) {
       sinRed();
       llamadas.push('POST');
-      if (!filas.has(p.id)) filas.set(p.id, { ...p });
+      if (rolServidor === 'supervisor' || rolServidor === 'pendiente') throw new ErrorApi('No tienes permiso para hacer esto.', false, '42501');
+      // Igual que el trigger: lo que no crea el admin queda en borrador sin precio
+      const fila = rolServidor === 'admin' ? { ...p } : { ...p, precio_venta: null, estado: 'pendiente_precio' as const };
+      if (!filas.has(p.id)) filas.set(p.id, fila);
     },
     async actualizar(id, cambios, updatedAt) {
       sinRed();
       llamadas.push('PATCH');
       const f = filas.get(id);
+      if (rolServidor !== 'admin' && ('precio_venta' in cambios || 'estado' in cambios))
+        throw new ErrorApi('No tienes permiso para hacer esto.', false, '42501');
       if (!f || f.updated_at > updatedAt) return null;
       const n = { ...f, ...cambios, updated_at: updatedAt };
       filas.set(id, n);
@@ -59,7 +74,21 @@ const crearServidor = () => {
       }
       return f.cantidad;
     },
-    async subirFoto(productoId) {
+    async listarCostos() {
+      sinRed();
+      return rolServidor === 'admin' ? Object.fromEntries(costos) : {};
+    },
+    async guardarCosto(productoId, precio) {
+      sinRed();
+      llamadas.push('COSTO');
+      if (rolServidor !== 'admin') throw new ErrorApi('No tienes permiso para hacer esto.', false, '42501');
+      costos.set(productoId, precio);
+    },
+    async listarTiendas() {
+      sinRed();
+      return [{ id: 't1', nombre: 'Centro' }, { id: 't2', nombre: 'Playa' }];
+    },
+    async subirFoto(_tienda, productoId) {
       sinRed();
       llamadas.push('UPLOAD');
       return `https://storage/fotos/${productoId}.jpg`;
@@ -72,6 +101,8 @@ const crearServidor = () => {
   return {
     api,
     filas,
+    costos,
+    setRol: (r: Rol) => (rolServidor = r),
     llamadas,
     setOnline: (v: boolean) => (online = v),
     cambioExterno: () => avisarCambio.forEach(f => f())
@@ -103,13 +134,18 @@ let reloj = 0;
 const ahora = () => new Date(Date.UTC(2026, 10, 28, 12, 0, reloj++)).toISOString();
 const esperar = () => new Promise(r => setTimeout(r, 0));
 
-const montar = async (opciones: { online?: boolean } = {}) => {
+const montar = async (opciones: { online?: boolean; rol?: Rol; tiendaId?: string | null } = {}) => {
   const servidor = crearServidor();
+  const rol = opciones.rol ?? 'admin';
+  servidor.setRol(rol);
   const red = crearRed(opciones.online ?? true);
   servidor.setOnline(opciones.online ?? true);
   const almacen = crearAlmacenMemoria();
   const avisos: string[] = [];
-  const svc = new InventarioService('u1', { api: servidor.api, almacen, red: red.red, ahora, reintentoMs: 60_000 });
+  const svc = new InventarioService('u1', { api: servidor.api, almacen, red: red.red, ahora, reintentoMs: 60_000 }, {
+    rol,
+    tiendaId: opciones.tiendaId === undefined ? 't1' : opciones.tiendaId
+  });
   svc.alAvisar(a => avisos.push(`${a.tipo}: ${a.mensaje}`));
   await svc.iniciar();
   const productos = () => svc.estado().productos;
@@ -183,7 +219,7 @@ describe('con internet', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const { servidor, productos } = await montar();
-      servidor.filas.set('x', { id: 'x', nombre: 'Pan', codigo_barras: null, cantidad: 3, stock_minimo: 5, foto_url: null, updated_at: '2026-01-01T00:00:00Z' });
+      servidor.filas.set('x', prod({ id: 'x', nombre: 'Pan', cantidad: 3 }));
       servidor.cambioExterno();
       await vi.advanceTimersByTimeAsync(500);
       expect(productos().map(p => p.nombre)).toContain('Pan');
@@ -237,13 +273,13 @@ describe('sin internet (offline-first)', () => {
     const red = crearRed(false);
     servidor.setOnline(false);
     const almacen = crearAlmacenMemoria();
-    const a = new InventarioService('u1', { api: servidor.api, almacen, red: red.red, ahora });
+    const a = new InventarioService('u1', { api: servidor.api, almacen, red: red.red, ahora }, { rol: 'admin', tiendaId: 't1' });
     await a.iniciar();
     await a.crear(coca);
     a.detener();
 
     // "Se reabre la app" con el mismo almacenamiento
-    const b = new InventarioService('u1', { api: servidor.api, almacen, red: red.red, ahora });
+    const b = new InventarioService('u1', { api: servidor.api, almacen, red: red.red, ahora }, { rol: 'admin', tiendaId: 't1' });
     await b.iniciar();
     expect(b.estado().productos[0]).toMatchObject({ nombre: 'Coca-Cola 600ml', pendiente: true });
     expect(b.estado().cargaInicial).toBe(false);
@@ -257,10 +293,10 @@ describe('sin internet (offline-first)', () => {
   test('ventas sin internet en dos celulares se suman (no se pisan)', async () => {
     const servidor = crearServidor();
     const id = 'p1';
-    servidor.filas.set(id, { id, nombre: 'Coca', codigo_barras: null, cantidad: 10, stock_minimo: 5, foto_url: null, updated_at: '2026-11-28T00:00:00Z' });
+    servidor.filas.set(id, prod({ id, nombre: 'Coca', cantidad: 10 }));
     const celular = async () => {
       const red = crearRed(true);
-      const s = new InventarioService('u1', { api: servidor.api, almacen: crearAlmacenMemoria(), red: red.red, ahora });
+      const s = new InventarioService('u1', { api: servidor.api, almacen: crearAlmacenMemoria(), red: red.red, ahora }, { rol: 'gerente', tiendaId: 't1' });
       await s.iniciar();
       return { s, red };
     };
@@ -379,7 +415,7 @@ describe('conflictos', () => {
 
 describe('aplicarCola', () => {
   test('combina servidor + cambios pendientes', () => {
-    const base: Producto[] = [{ id: 'a', nombre: 'Arroz', codigo_barras: null, cantidad: 5, stock_minimo: 2, foto_url: null, updated_at: 't' }];
+    const base: Producto[] = [prod({ id: 'a', nombre: 'Arroz', cantidad: 5, stock_minimo: 2 })];
     const cola: Operacion[] = [
       { opId: '1', tipo: 'movimiento', productoId: 'a', delta: -2, realizadoEn: 't' },
       { opId: '2', tipo: 'crear', producto: { ...base[0], id: 'b', nombre: 'Azúcar' } }
@@ -389,5 +425,111 @@ describe('aplicarCola', () => {
       ['Arroz', 3, true],
       ['Azúcar', 5, true]
     ]);
+  });
+});
+
+describe('roles y estados', () => {
+  test('gerente: lo que crea queda en borrador sin precio, en su tienda', async () => {
+    const { svc, servidor, productos } = await montar({ rol: 'gerente', tiendaId: 't1' });
+    await svc.crear({ ...coca, categoria: 'Bebidas', tienda_id: 't2', precio_venta: 99 });
+    const p = productos()[0];
+    expect(p).toMatchObject({ tienda_id: 't1', estado: 'pendiente_precio', precio_venta: null, categoria: 'Bebidas' });
+    expect([...servidor.filas.values()][0]).toMatchObject({ estado: 'pendiente_precio', precio_venta: null });
+  });
+
+  test('gerente: edita y ajusta stock, pero no elimina, no pone precios ni activa', async () => {
+    const { svc, productos } = await montar({ rol: 'gerente', tiendaId: 't1' });
+    await svc.crear(coca);
+    const id = productos()[0].id;
+    await svc.editar(id, { ...coca, nombre: 'Coca 600', precio_venta: 50 });
+    expect(productos()[0]).toMatchObject({ nombre: 'Coca 600', precio_venta: null });
+    await svc.ajustar(id, -2);
+    expect(productos()[0].cantidad).toBe(8);
+    await expect(svc.eliminar(id)).rejects.toThrow(/no permite eliminar/);
+    await expect(svc.activar(id, 20)).rejects.toThrow(/no permite poner precios/);
+  });
+
+  test('supervisor: solo lectura', async () => {
+    const { svc, servidor, productos } = await montar({ rol: 'supervisor', tiendaId: null });
+    servidor.filas.set('x', prod({ id: 'x', nombre: 'Pan', cantidad: 3 }));
+    await svc.sincronizar();
+    expect(productos()).toHaveLength(1);
+    await expect(svc.crear(coca)).rejects.toThrow(/no permite agregar/);
+    await expect(svc.editar('x', { ...coca })).rejects.toThrow(/no permite editar/);
+    await expect(svc.ajustar('x', 1)).rejects.toThrow(/no permite actualizar el stock/);
+    expect(svc.estado().pendientes).toBe(0);
+  });
+
+  test('admin: activa un borrador con precio y costo', async () => {
+    const { svc, servidor, productos } = await montar({ rol: 'admin', tiendaId: null });
+    servidor.filas.set('x', prod({ id: 'x', nombre: 'Coca', cantidad: 10, usuario_id: 'gerente' }));
+    await svc.sincronizar();
+    await expect(svc.activar('x', 0)).rejects.toThrow(/mayor a 0/);
+    const r = await svc.activar('x', 18.5, 12);
+    expect(r.enServidor).toBe(true);
+    expect(servidor.filas.get('x')).toMatchObject({ estado: 'activo', precio_venta: 18.5 });
+    expect(servidor.costos.get('x')).toBe(12);
+    expect(productos()[0]).toMatchObject({ estado: 'activo', precio_venta: 18.5, precio_costo: 12 });
+  });
+
+  test('admin: puede crear ya activo eligiendo tienda, precio y costo', async () => {
+    const { svc, servidor, productos } = await montar({ rol: 'admin', tiendaId: null });
+    await expect(svc.crear(coca)).rejects.toThrow(/Elige la tienda/);
+    await svc.crear({ ...coca, tienda_id: 't2', precio_venta: 20, precio_costo: 13 });
+    expect(productos()[0]).toMatchObject({ tienda_id: 't2', estado: 'activo', precio_venta: 20, precio_costo: 13 });
+    expect(servidor.costos.size).toBe(1);
+  });
+
+  test('admin: un producto activo no puede quedarse sin precio', async () => {
+    const { svc, productos } = await montar({ rol: 'admin' });
+    await svc.crear({ ...coca, precio_venta: 20 });
+    await expect(svc.editar(productos()[0].id, { ...coca, precio_venta: null })).rejects.toThrow(/necesita precio/);
+  });
+
+  test('admin: activa sin internet y se sincroniza al volver', async () => {
+    const { svc, servidor, conectar } = await montar({ rol: 'admin', tiendaId: null });
+    servidor.filas.set('x', prod({ id: 'x', nombre: 'Coca', cantidad: 10 }));
+    await svc.sincronizar();
+    await conectar(false);
+    await svc.activar('x', 18.5, 12);
+    expect(servidor.filas.get('x')!.estado).toBe('pendiente_precio');
+    await conectar(true);
+    expect(servidor.filas.get('x')!.estado).toBe('activo');
+    expect(servidor.costos.get('x')).toBe(12);
+  });
+
+  test('admin: recibe aviso de productos nuevos pendientes de precio', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { servidor, avisos } = await montar({ rol: 'admin', tiendaId: null });
+      expect(avisos.filter(a => a.includes('pendiente'))).toEqual([]);
+      servidor.filas.set('x', prod({ id: 'x', nombre: 'Coca 600ml', usuario_id: 'otro' }));
+      servidor.cambioExterno();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(avisos).toContain('info: Nuevo producto pendiente de precio: Coca 600ml');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('admin: al abrir la app se le dice cuántos pendientes hay', async () => {
+    const servidor = crearServidor();
+    servidor.filas.set('x', prod({ id: 'x', nombre: 'A' }));
+    servidor.filas.set('y', prod({ id: 'y', nombre: 'B' }));
+    const avisos: string[] = [];
+    const svc = new InventarioService('u1', { api: servidor.api, almacen: crearAlmacenMemoria(), red: crearRed(true).red, ahora }, { rol: 'admin', tiendaId: null });
+    svc.alAvisar(a => avisos.push(a.mensaje));
+    await svc.iniciar();
+    expect(avisos).toContain('Hay 2 productos pendientes de precio.');
+    expect(svc.estado().tiendas.map(t => t.nombre)).toEqual(['Centro', 'Playa']);
+  });
+
+  test('gerente: no recibe avisos de precios ni ve costos', async () => {
+    const { svc, servidor, avisos, productos } = await montar({ rol: 'gerente', tiendaId: 't1' });
+    servidor.filas.set('x', prod({ id: 'x', nombre: 'A' }));
+    servidor.costos.set('x', 5);
+    await svc.sincronizar();
+    expect(avisos.some(a => a.includes('pendiente de precio'))).toBe(false);
+    expect(productos()[0].precio_costo).toBeNull();
   });
 });

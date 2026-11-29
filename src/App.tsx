@@ -15,14 +15,19 @@ import {
   setupIonicReact
 } from '@ionic/react';
 import { IonReactRouter } from '@ionic/react-router';
-import { cubeOutline, alertCircleOutline } from 'ionicons/icons';
+import { cubeOutline, alertCircleOutline, hourglassOutline, trendingUpOutline, peopleOutline } from 'ionicons/icons';
 
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { InventarioProvider, useInventario } from './context/InventarioContext';
-import { necesitaReabastecer } from './models/producto';
+import { UsuariosProvider, useUsuariosOpcional } from './context/UsuariosContext';
+import { esActivo, necesitaReabastecer } from './models/producto';
 import Login from './pages/Login';
 import Inventario from './pages/Inventario';
 import Alertas from './pages/Alertas';
+import Pendientes from './pages/Pendientes';
+import Ganancias from './pages/Ganancias';
+import Usuarios from './pages/Usuarios';
+import CuentaEnEspera from './pages/CuentaEnEspera';
 
 /* CSS obligatorio de Ionic */
 import '@ionic/react/css/core.css';
@@ -53,48 +58,75 @@ const PantallaCarga: React.FC = () => (
   </IonPage>
 );
 
+interface DefPestana {
+  tab: string;
+  ruta: string;
+  etiqueta: string;
+  icono: string;
+  pagina: React.ReactElement;
+  contador?: number;
+}
+
+/** Pestañas según el rol: el gerente y el supervisor ven 2; el admin, 5. */
 const Pestanas: React.FC = () => {
-  const { estado } = useInventario();
-  const alertas = estado.productos.filter(necesitaReabastecer).length;
+  const { estado, puede } = useInventario();
+  const usuarios = useUsuariosOpcional();
+  const alertas = estado.productos.filter(p => esActivo(p) && necesitaReabastecer(p)).length;
+  const pendientes = estado.productos.filter(p => !esActivo(p)).length;
+
+  const pestanas: DefPestana[] = [
+    { tab: 'inventario', ruta: '/inventario', etiqueta: 'Inventario', icono: cubeOutline, pagina: <Inventario /> },
+    ...(puede.gestionarPrecios
+      ? [{ tab: 'pendientes', ruta: '/pendientes', etiqueta: 'Pendientes', icono: hourglassOutline, pagina: <Pendientes />, contador: pendientes }]
+      : []),
+    { tab: 'alertas', ruta: '/alertas', etiqueta: 'Alertas', icono: alertCircleOutline, pagina: <Alertas />, contador: alertas },
+    ...(puede.verGanancias ? [{ tab: 'ganancias', ruta: '/ganancias', etiqueta: 'Ganancias', icono: trendingUpOutline, pagina: <Ganancias /> }] : []),
+    ...(puede.gestionarUsuarios
+      ? [{ tab: 'usuarios', ruta: '/usuarios', etiqueta: 'Usuarios', icono: peopleOutline, pagina: <Usuarios />, contador: usuarios?.enEspera ?? 0 }]
+      : [])
+  ];
 
   return (
     <IonTabs>
       <IonRouterOutlet>
-        <Route path="/inventario" element={<Inventario />} />
-        <Route path="/alertas" element={<Alertas />} />
+        {pestanas.map(t => (
+          <Route key={t.tab} path={t.ruta} element={t.pagina} />
+        ))}
+        {/* Cualquier ruta que el rol no tenga (p. ej. /ganancias para un gerente) regresa al inventario */}
         <Route path="*" element={<Navigate to="/inventario" replace />} />
       </IonRouterOutlet>
-      <IonTabBar slot="bottom" data-testid="tab-bar">
-        <IonTabButton tab="inventario" href="/inventario" data-testid="tab-inventario">
-          <IonIcon icon={cubeOutline} aria-hidden="true" />
-          <IonLabel>Inventario</IonLabel>
-        </IonTabButton>
-        <IonTabButton tab="alertas" href="/alertas" data-testid="tab-alertas">
-          <IonIcon icon={alertCircleOutline} aria-hidden="true" />
-          <IonLabel>Alertas</IonLabel>
-          {alertas > 0 && (
-            <IonBadge aria-label={`${alertas} productos por reabastecer`} data-testid="badge-alertas">
-              {alertas}
-            </IonBadge>
-          )}
-        </IonTabButton>
+      <IonTabBar slot="bottom" data-testid="tab-bar" className={pestanas.length > 4 ? 'ca-tabs-compactas' : undefined}>
+        {pestanas.map(t => (
+          <IonTabButton key={t.tab} tab={t.tab} href={t.ruta} data-testid={`tab-${t.tab}`}>
+            <IonIcon icon={t.icono} aria-hidden="true" />
+            <IonLabel>{t.etiqueta}</IonLabel>
+            {!!t.contador && (
+              <IonBadge aria-label={`${t.contador} en ${t.etiqueta}`} data-testid={`badge-${t.tab}`}>
+                {t.contador}
+              </IonBadge>
+            )}
+          </IonTabButton>
+        ))}
       </IonTabBar>
     </IonTabs>
   );
 };
 
 const AppShell: React.FC = () => {
-  const { session, cargando } = useAuth();
+  const { session, perfil, cargando } = useAuth();
   if (cargando) return <PantallaCarga />;
   if (!session) return <Login />;
+  if (!perfil || perfil.rol === 'pendiente') return <CuentaEnEspera />;
 
-  const usuarioId = session.user.id;
+  const contenido = (
+    <IonReactRouter>
+      <Pestanas />
+    </IonReactRouter>
+  );
   return (
-    // key: al cambiar de usuario se reinicia todo (no quedan datos del anterior)
-    <InventarioProvider key={usuarioId} usuarioId={usuarioId}>
-      <IonReactRouter>
-        <Pestanas />
-      </IonReactRouter>
+    // key: al cambiar de usuario o de rol se reinicia todo (no quedan datos del anterior)
+    <InventarioProvider key={`${perfil.id}:${perfil.rol}:${perfil.tienda_id}`} perfil={perfil}>
+      {perfil.rol === 'admin' ? <UsuariosProvider>{contenido}</UsuariosProvider> : contenido}
     </InventarioProvider>
   );
 };
