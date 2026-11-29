@@ -10,7 +10,7 @@
     "test.e2e": "cypress run",
     "test.unit": "vitest",
     "lint": "eslint",
-    "test.db": "node supabase/tests/fase3.check.mjs && node supabase/tests/roles.check.mjs"
+    "test.db": "node supabase/tests/fase3.check.mjs && node supabase/tests/roles.check.mjs && node supabase/tests/categorias.check.mjs"
   },
   "dependencies": {
     "@capacitor-mlkit/barcode-scanning": "^8.2.2",

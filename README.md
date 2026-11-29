@@ -15,7 +15,8 @@
 | :--- | :--- |
 | Login y registro | Entrar con usuarios reales (Supabase Auth). Quien se registra queda **en espera** hasta que el Administrador le asigna rol. |
 | Inventario | Productos activos con búsqueda por nombre, código o categoría, botones +/− y marca de stock bajo. Filtro por tienda para quien ve varias. |
-| Agregar / editar producto | Nombre, código de barras, categoría, cantidad, stock mínimo y foto. El Administrador además elige tienda, precio de venta y costo. |
+| Agregar / editar producto | Nombre, código de barras (escrito o escaneado), categoría de una lista fija, cantidad, stock mínimo y foto (cámara o galería). El Administrador además elige tienda, precio de venta y costo. |
+| Escanear *(app Android)* | Con la cámara: si el producto ya existe, abre un ajuste rápido de piezas (+1, +5, +10, +20); si no existe, busca el código en Open Food Facts y llena nombre, categoría y foto. El Supervisor solo consulta. |
 | Alertas | Productos activos en su mínimo o por debajo, primero los más urgentes. |
 | Pendientes *(Admin)* | Productos creados por los encargados que esperan precio. Se activan desde aquí. |
 | Ganancias *(Admin)* | Margen del inventario por tienda y total: (precio de venta − costo) × piezas en stock. |
@@ -88,8 +89,9 @@ En Supabase → **SQL Editor**, ejecuta completos y en este orden:
 
 1. `supabase/migrations/20261128000000_fase3_control_stock.sql`: tablas `productos` y `movimientos`, función `registrar_movimiento`, bucket de fotos y tiempo real.
 2. `supabase/migrations/20261129000000_roles_tiendas.sql`: tablas `tiendas`, `perfiles` y `producto_costos`, roles, estados de producto y todas las políticas de acceso.
+3. `supabase/migrations/20261129130000_categorias.sql`: categorías cerradas. La base de datos rechaza categorías que no estén en la lista; los productos viejos con otra categoría la conservan y siguen funcionando.
 
-Las dos se pueden volver a correr sin problema. Si ya había productos, pasan a una tienda llamada "Tienda principal", en borrador.
+Las tres se pueden volver a correr sin problema. Si ya había productos, pasan a una tienda llamada "Tienda principal", en borrador.
 
 Después, **nombra al primer Administrador** (regístrate en la app y luego, en el SQL Editor):
 
@@ -106,6 +108,24 @@ Para la demo conviene desactivar *Authentication → Providers → Email → Con
 npm run dev               # http://localhost:5173
 npm run dev -- --host     # también en la red local, para abrirla desde el celular (misma Wi-Fi)
 ```
+
+En el navegador todo funciona excepto el **escáner**, que necesita la app Android.
+
+### 5. Generar el APK (Android)
+Requisitos: Android Studio con el SDK de Android y Java 21.
+
+```bash
+npm run build             # genera dist/ con el .env actual
+npx cap sync android      # copia dist/ y los plugins al proyecto android/
+npx cap open android      # abre Android Studio
+```
+
+En Android Studio: **Build → Build App Bundle(s) / APK(s) → Build APK(s)**. El APK queda en `android/app/build/outputs/apk/debug/`. También se puede correr directo en un celular conectado por USB con **Run ▶**.
+
+Notas:
+* Cada vez que cambie el código o el `.env`, repite `npm run build` y `npx cap sync android`.
+* El escáner usa Google ML Kit. En algunos celulares la primera vez descarga un módulo de Google: la app espera a que termine (hace falta internet esa primera vez).
+* La búsqueda en Open Food Facts necesita internet. Sin conexión, el escaneo abre el formulario solo con el código.
 
 ---
 
@@ -191,6 +211,8 @@ src/
 ├── models/producto.ts          Tipos y reglas (stock bajo, estados, margen)
 ├── models/perfil.ts            Roles y qué puede hacer cada uno
 ├── services/                   Lógica sin interfaz (TypeScript puro)
+│   ├── escaner.ts              Escáner nativo de códigos (ML Kit)
+│   ├── catalogoExterno.ts      Datos del producto por código (Open Food Facts)
 │   ├── supabase.ts             Cliente único, lee .env
 │   ├── authService.ts          Login, registro y cierre de sesión
 │   ├── perfilesApi.ts          Rol y tienda de cada usuario; crear tiendas
@@ -232,8 +254,8 @@ Las pantallas nunca llaman a Supabase directamente: usan `useInventario()`, que 
 ## Pruebas
 
 ```bash
-npx vitest run      # App, roles y servicios: offline, reconexión, duplicados, conflictos, permisos (41 pruebas)
-npm run test.db     # Migraciones y políticas RLS por rol en PostgreSQL embebido (36 + 51 comprobaciones)
+npx vitest run      # App, roles, servicios, escáner y catálogo externo (54 pruebas)
+npm run test.db     # Migraciones, políticas RLS por rol y categorías en PostgreSQL embebido (36 + 51 + 10 comprobaciones)
 npm run lint
 npm run build
 ```
