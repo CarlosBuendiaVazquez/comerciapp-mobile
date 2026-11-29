@@ -29,3 +29,11 @@ yarn-error.log*
 
 # Optional eslint cache
 .eslintcache
+
+# Variables de entorno (claves)
+.env
+.env.*
+!.env.example
+
+# Credenciales de pruebas E2E
+cypress.env.json
