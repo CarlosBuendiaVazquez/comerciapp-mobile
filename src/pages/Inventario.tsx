@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { IonContent, IonIcon, IonLoading, IonPage, IonRefresher, IonRefresherContent, useIonToast } from '@ionic/react';
+import { IonContent, IonIcon, IonLoading, IonPage, IonRefresher, IonRefresherContent, useIonAlert, useIonToast } from '@ionic/react';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { addOutline, barcodeOutline, cubeOutline, eyeOutline, hourglassOutline, searchOutline } from 'ionicons/icons';
 import AppHeader from '../components/AppHeader';
@@ -24,6 +24,34 @@ const Inventario: React.FC = () => {
   const [buscandoCatalogo, setBuscandoCatalogo] = useState(false);
   const [productoEscaneado, setProductoEscaneado] = useState<ProductoVista | null>(null);
   const [toast] = useIonToast();
+  const [alerta] = useIonAlert();
+
+  /**
+   * El mismo código de barras puede existir en varias tiendas (es único por tienda).
+   * Si el admin o el supervisor escanean viendo "Todas las tiendas", se pregunta cuál.
+   */
+  const elegirEntre = (opciones: ProductoVista[]): Promise<ProductoVista | null> =>
+    opciones.length === 1
+      ? Promise.resolve(opciones[0])
+      : new Promise(resolve =>
+          alerta({
+            header: '¿De qué tienda?',
+            message: `«${opciones[0].nombre}» está en ${opciones.length} tiendas.`,
+            inputs: opciones.map((p, i) => ({
+              type: 'radio' as const,
+              label: `${nombreTienda(p.tienda_id)} · ${p.cantidad} ${p.cantidad === 1 ? 'pieza' : 'piezas'}`,
+              value: p.id,
+              checked: i === 0
+            })),
+            buttons: [
+              { text: 'Cancelar', role: 'cancel', handler: () => resolve(null) },
+              { text: 'Continuar', handler: (id: string) => resolve(opciones.find(p => p.id === id) ?? null) }
+            ],
+            onDidDismiss: e => {
+              if (e.detail.role === 'backdrop') resolve(null);
+            }
+          })
+        );
 
   const multiTienda = puede.verTodasLasTiendas;
   const deLaTienda = useMemo(
@@ -51,11 +79,13 @@ const Inventario: React.FC = () => {
 
       Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
 
-      const encontrado = deLaTienda.find(
+      const coincidencias = deLaTienda.filter(
         p => (p.codigo_barras ?? '').trim().toLowerCase() === codigo.toLowerCase()
       );
 
-      if (encontrado) {
+      if (coincidencias.length) {
+        const encontrado = await elegirEntre(coincidencias);
+        if (!encontrado) return;
         if (!puede.editarProductos) {
           setBusqueda(codigo);
           toast({

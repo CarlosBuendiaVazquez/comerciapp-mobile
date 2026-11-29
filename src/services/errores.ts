@@ -34,6 +34,8 @@ export const aErrorApi = (e: unknown): ErrorApi => {
     case '23505':
       return new ErrorApi('Ya tienes otro producto con ese código de barras.', false, err.code);
     case '23514':
+      // Los mensajes de nuestras reglas (categoría, precio…) ya vienen en español
+      if (/^(Categoría|Un producto|Debe quedar)/.test(err.message ?? '')) return new ErrorApi(err.message!, false, err.code);
       return new ErrorApi('Revisa los datos: hay un valor no permitido.', false, err.code);
     case '42501':
       return new ErrorApi('No tienes permiso para hacer esto.', false, err.code);

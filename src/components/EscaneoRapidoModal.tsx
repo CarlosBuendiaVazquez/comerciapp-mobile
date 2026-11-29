@@ -16,12 +16,14 @@ const EscaneoRapidoModal: React.FC<Props> = ({ producto, onCerrar, onAjustar }) 
   const [modo, setModo] = useState<'entrada' | 'salida'>('entrada');
   const [cantidad, setCantidad] = useState('1');
   const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (producto) {
       setModo('entrada');
       setCantidad('1');
+      setError(null);
     }
   }, [producto]);
 
@@ -37,9 +39,13 @@ const EscaneoRapidoModal: React.FC<Props> = ({ producto, onCerrar, onAjustar }) 
     e.preventDefault();
     if (!valido || guardando) return;
     setGuardando(true);
+    setError(null);
     try {
       await onAjustar(producto.id, delta);
       onCerrar();
+    } catch (err) {
+      // Antes el error se perdía y la ventana se quedaba abierta sin explicación
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el ajuste.');
     } finally {
       setGuardando(false);
     }
@@ -122,6 +128,12 @@ const EscaneoRapidoModal: React.FC<Props> = ({ producto, onCerrar, onAjustar }) 
           <div className="ca-aviso" style={{ fontWeight: 700 }}>
             Stock final quedará en: {nuevoTotal} {nuevoTotal === 1 ? 'pieza' : 'piezas'}
           </div>
+
+          {error && (
+            <div className="ca-aviso ca-aviso--error" role="alert">
+              {error}
+            </div>
+          )}
 
           <div className="ca-modal-pie">
             <button type="button" className="ca-btn ca-btn--secundario" onClick={onCerrar} disabled={guardando}>

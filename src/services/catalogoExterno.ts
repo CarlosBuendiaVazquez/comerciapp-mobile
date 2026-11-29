@@ -1,4 +1,5 @@
 import type { CategoriaProducto } from '../models/producto';
+import { comprimirImagen } from '../utils/imagen';
 
 export interface InfoCatalogo {
   nombre: string;
@@ -11,6 +12,9 @@ const ENDPOINTS = [
   'https://world.openbeautyfacts.org/api/v2/product',
   'https://world.openproductsfacts.org/api/v2/product'
 ] as const;
+
+/** Espera máxima por catálogo (todos se consultan en paralelo). */
+const TIEMPO_MAXIMO_MS = 4500;
 
 const REGLAS_CATEGORIA: Array<{ categoria: CategoriaProducto; palabras: string[] }> = [
   { categoria: 'Bebidas', palabras: ['beverage', 'drink', 'soda', 'water', 'juice', 'coffee', 'tea', 'beer', 'wine', 'bebida', 'refresco', 'agua', 'jugo', 'cafe'] },
@@ -26,7 +30,7 @@ const REGLAS_CATEGORIA: Array<{ categoria: CategoriaProducto; palabras: string[]
   { categoria: 'Abarrotes', palabras: ['cereal', 'pasta', 'rice', 'sauce', 'oil', 'canned', 'spice', 'sugar', 'flour', 'condiment', 'grocer', 'abarrote', 'arroz', 'frijol', 'aceite', 'salsa'] }
 ];
 
-function inferirCategoria(tags: unknown, baseUrl: string): CategoriaProducto {
+export function inferirCategoria(tags: unknown, baseUrl: string): CategoriaProducto {
   if (baseUrl.includes('openbeautyfacts')) return 'Higiene y cuidado personal';
 
   const lista = Array.isArray(tags) ? tags.map(t => String(t).toLowerCase()) : [];
@@ -40,61 +44,82 @@ function inferirCategoria(tags: unknown, baseUrl: string): CategoriaProducto {
   return 'General';
 }
 
-async function descargarImagenDataUrl(url: string): Promise<string | null> {
+/** Descarga la foto y la reduce igual que las fotos tomadas en la app (máx. 720 px, JPEG 70 %). */
+async function descargarImagenDataUrl(url: string, comprimir: (b: Blob) => Promise<string>): Promise<string | null> {
   try {
-    const res = await fetch(url);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), TIEMPO_MAXIMO_MS);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
     if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise<string | null>(resolve => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
+    return await comprimir(await res.blob());
+  } catch {
+    return null; // sin foto no pasa nada: se puede tomar después
+  }
+}
+
+interface ProductoCatalogo {
+  product_name?: string;
+  product_name_es?: string;
+  brands?: string;
+  quantity?: string;
+  categories_tags?: unknown;
+  image_front_small_url?: string;
+  image_front_url?: string;
+}
+
+/** Consulta un catálogo; null si no lo tiene o no respondió. */
+async function consultar(base: string, codigo: string, signal: AbortSignal): Promise<ProductoCatalogo | null> {
+  try {
+    const res = await fetch(
+      `${base}/${encodeURIComponent(codigo)}.json?fields=product_name,product_name_es,brands,quantity,categories_tags,image_front_small_url,image_front_url`,
+      { signal }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.status !== 1 || !data.product) return null;
+    const p = data.product as ProductoCatalogo;
+    return (p.product_name_es || p.product_name || '').trim() ? p : null;
   } catch {
     return null;
   }
 }
 
-export async function buscarProductoPorCodigo(codigo: string): Promise<InfoCatalogo | null> {
+/**
+ * Busca el código en Open Food Facts, Open Beauty Facts y Open Products Facts.
+ * Los tres se consultan al mismo tiempo y con una sola espera máxima; si varios
+ * lo tienen, gana el primero de la lista (alimentos > belleza > otros).
+ */
+export async function buscarProductoPorCodigo(
+  codigo: string,
+  opciones: { comprimir?: (b: Blob) => Promise<string> } = {}
+): Promise<InfoCatalogo | null> {
   const limpio = codigo.trim();
   if (!limpio) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
 
-  for (const base of ENDPOINTS) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 4500);
-      const res = await fetch(
-        `${base}/${encodeURIComponent(limpio)}.json?fields=product_name,product_name_es,brands,quantity,categories_tags,image_front_small_url,image_front_url`,
-        { signal: ctrl.signal }
-      );
-      clearTimeout(timer);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIEMPO_MAXIMO_MS);
+  const resultados = await Promise.all(ENDPOINTS.map(base => consultar(base, limpio, ctrl.signal)));
+  clearTimeout(timer);
 
-      if (!res.ok) continue;
-      const data = await res.json();
-      if (data.status !== 1 || !data.product) continue;
+  const i = resultados.findIndex(r => r !== null);
+  if (i < 0) return null;
+  const p = resultados[i]!;
+  const base = ENDPOINTS[i];
 
-      const p = data.product;
-      const baseNombre: string = (p.product_name_es || p.product_name || '').trim();
-      if (!baseNombre) continue;
+  const baseNombre = (p.product_name_es || p.product_name || '').trim();
+  const marca = (p.brands || '').split(',')[0]?.trim() || '';
+  const contenido = (p.quantity || '').trim();
+  const partes = [baseNombre];
+  if (marca && !baseNombre.toLowerCase().includes(marca.toLowerCase())) partes.push(marca);
+  if (contenido && !baseNombre.toLowerCase().includes(contenido.toLowerCase())) partes.push(contenido);
 
-      const marca: string = (p.brands || '').split(',')[0]?.trim() || '';
-      const contenido: string = (p.quantity || '').trim();
+  const nombre = partes.join(' ').slice(0, 80);
+  const categoria = inferirCategoria(p.categories_tags, base);
+  const imgUrl = p.image_front_small_url || p.image_front_url;
+  const comprimir = opciones.comprimir ?? (b => comprimirImagen(b));
+  const fotoDataUrl = imgUrl ? await descargarImagenDataUrl(imgUrl, comprimir) : null;
 
-      const partes = [baseNombre];
-      if (marca && !baseNombre.toLowerCase().includes(marca.toLowerCase())) partes.push(marca);
-      if (contenido && !baseNombre.toLowerCase().includes(contenido.toLowerCase())) partes.push(contenido);
-
-      const nombre = partes.join(' ').slice(0, 80);
-      const categoria = inferirCategoria(p.categories_tags, base);
-      const imgUrl: string | undefined = p.image_front_small_url || p.image_front_url;
-      const fotoDataUrl = imgUrl ? await descargarImagenDataUrl(imgUrl) : null;
-
-      return { nombre, categoria, fotoDataUrl };
-    } catch {
-      // Siguiente catálogo
-    }
-  }
-
-  return null;
+  return { nombre, categoria, fotoDataUrl };
 }

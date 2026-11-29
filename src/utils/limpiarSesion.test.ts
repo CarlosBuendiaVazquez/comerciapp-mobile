@@ -14,8 +14,9 @@ test('cerrar sesión borra localStorage y sessionStorage', async () => {
 });
 
 test('validación del formulario de producto', () => {
-  const base = { nombre: 'Pan', codigo_barras: '', categoria: '', cantidad: '3', stock_minimo: '5', tienda_id: '', precio_venta: '', precio_costo: '' };
+  const base = { nombre: 'Pan', codigo_barras: '', categoria: 'General', cantidad: '3', stock_minimo: '5', tienda_id: '', precio_venta: '', precio_costo: '' };
   expect(validarProducto(base)).toEqual({});
+  expect(validarProducto({ ...base, categoria: '' }).categoria).toBe('Elige una categoría.');
   expect(validarProducto({ ...base, nombre: '  ' }).nombre).toBeTruthy();
   expect(validarProducto({ ...base, cantidad: '-1' }).cantidad).toBeTruthy();
   expect(validarProducto({ ...base, cantidad: '2.5' }).cantidad).toBeTruthy();

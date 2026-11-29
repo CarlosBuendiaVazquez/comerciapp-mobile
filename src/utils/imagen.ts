@@ -2,7 +2,7 @@
  * Reduce una foto antes de guardarla: máximo 720 px y JPEG al 70 %.
  * Así pesa ~50–100 KB y cabe en la cola offline sin llenar el almacenamiento.
  */
-export const comprimirImagen = (archivo: File, maxLado = 720, calidad = 0.7): Promise<string> =>
+export const comprimirImagen = (archivo: Blob, maxLado = 720, calidad = 0.7): Promise<string> =>
   new Promise((resolve, reject) => {
     const url = URL.createObjectURL(archivo);
     const img = new Image();
