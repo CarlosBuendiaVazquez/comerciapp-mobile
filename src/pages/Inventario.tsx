@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { IonContent, IonIcon, IonPage, IonRefresher, IonRefresherContent } from '@ionic/react';
-import { addOutline, cubeOutline, eyeOutline, hourglassOutline, searchOutline } from 'ionicons/icons';
+import { IonContent, IonIcon, IonLoading, IonPage, IonRefresher, IonRefresherContent, useIonToast } from '@ionic/react';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
+import { addOutline, barcodeOutline, cubeOutline, eyeOutline, hourglassOutline, searchOutline } from 'ionicons/icons';
 import AppHeader from '../components/AppHeader';
+import EscaneoRapidoModal from '../components/EscaneoRapidoModal';
 import EstadoConexion from '../components/EstadoConexion';
 import FiltroTiendas from '../components/FiltroTiendas';
 import ListaProductos, { ListaSkeleton } from '../components/ListaProductos';
 import { useInventario } from '../context/InventarioContext';
 import { useEditorProducto } from '../hooks/useEditorProducto';
-import { esActivo, estadoStock, necesitaReabastecer } from '../models/producto';
+import { esActivo, estadoStock, necesitaReabastecer, type ProductoVista } from '../models/producto';
+import { buscarProductoPorCodigo } from '../services/catalogoExterno';
+import { escanearCodigo } from '../services/escaner';
 
 type Filtro = 'todos' | 'bajo';
 
@@ -17,6 +21,9 @@ const Inventario: React.FC = () => {
   const editor = useEditorProducto(tienda || perfil.tienda_id);
   const [busqueda, setBusqueda] = useState('');
   const [filtro, setFiltro] = useState<Filtro>('todos');
+  const [buscandoCatalogo, setBuscandoCatalogo] = useState(false);
+  const [productoEscaneado, setProductoEscaneado] = useState<ProductoVista | null>(null);
+  const [toast] = useIonToast();
 
   const multiTienda = puede.verTodasLasTiendas;
   const deLaTienda = useMemo(
@@ -37,6 +44,92 @@ const Inventario: React.FC = () => {
     });
   }, [activos, busqueda, filtro]);
 
+  const handleEscanearInventario = async () => {
+    try {
+      const codigo = await escanearCodigo();
+      if (!codigo) return;
+
+      Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+
+      const encontrado = deLaTienda.find(
+        p => (p.codigo_barras ?? '').trim().toLowerCase() === codigo.toLowerCase()
+      );
+
+      if (encontrado) {
+        if (!puede.editarProductos) {
+          setBusqueda(codigo);
+          toast({
+            message: `${encontrado.nombre}: ${encontrado.cantidad} en stock (solo consulta)`,
+            color: 'primary',
+            duration: 2800,
+            position: 'top'
+          });
+          return;
+        }
+        setProductoEscaneado(encontrado);
+        return;
+      }
+
+      if (!puede.editarProductos) {
+        toast({
+          message: `Código ${codigo} no registrado en ${tienda ? nombreTienda(tienda) : 'las tiendas'}.`,
+          color: 'warning',
+          duration: 2800,
+          position: 'top'
+        });
+        return;
+      }
+
+      setBuscandoCatalogo(true);
+      const info = await buscarProductoPorCodigo(codigo);
+      setBuscandoCatalogo(false);
+
+      if (info) {
+        toast({
+          message: `Encontrado: ${info.nombre} (${info.categoria}). Indica las piezas.`,
+          color: 'success',
+          duration: 2600,
+          position: 'top'
+        });
+        editor.abrirNuevo({
+          codigo,
+          nombre: info.nombre,
+          categoria: info.categoria,
+          fotoDataUrl: info.fotoDataUrl
+        });
+      } else {
+        toast({
+          message: `Código ${codigo} nuevo. Completa los datos.`,
+          color: 'primary',
+          duration: 2800,
+          position: 'top'
+        });
+        editor.abrirNuevo({ codigo });
+      }
+    } catch (err) {
+      setBuscandoCatalogo(false);
+      toast({
+        message: err instanceof Error ? err.message : 'No se pudo escanear el código.',
+        color: 'danger',
+        duration: 3500,
+        position: 'top'
+      });
+    }
+  };
+
+  const handleAjusteRapido = async (productoId: string, delta: number) => {
+    const prod = estado.productos.find(p => p.id === productoId);
+    const r = await servicio.ajustar(productoId, delta);
+    toast({
+      message: prod
+        ? `${prod.nombre}: ${delta > 0 ? `+${delta}` : delta} ${r.enServidor ? '(guardado)' : '(guardado en celular)'}`
+        : 'Stock actualizado',
+      color: r.enServidor ? 'success' : 'warning',
+      duration: 2200,
+      position: 'top'
+    });
+  };
+
   const titulo = multiTienda ? 'Inventario' : nombreTienda(perfil.tienda_id);
 
   return (
@@ -46,6 +139,8 @@ const Inventario: React.FC = () => {
         <IonRefresher slot="fixed" onIonRefresh={e => servicio.sincronizar('manual').finally(() => e.detail.complete())}>
           <IonRefresherContent pullingText="Desliza para actualizar" refreshingText="Sincronizando…" />
         </IonRefresher>
+
+        <IonLoading isOpen={buscandoCatalogo} message="Buscando datos del producto…" />
 
         <div className="ca-contenedor">
           <EstadoConexion />
@@ -84,10 +179,21 @@ const Inventario: React.FC = () => {
               </button>
             </div>
 
-            {puede.editarProductos && (
-              <button className="ca-btn ca-btn--primario ca-btn--bloque" onClick={editor.abrirNuevo} data-testid="btn-nuevo-producto">
-                <IonIcon icon={addOutline} aria-hidden="true" />
-                Agregar producto
+            {puede.editarProductos ? (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <button type="button" className="ca-btn ca-btn--secundario ca-btn--bloque" onClick={handleEscanearInventario}>
+                  <IonIcon icon={barcodeOutline} aria-hidden="true" />
+                  Escanear
+                </button>
+                <button type="button" className="ca-btn ca-btn--primario ca-btn--bloque" onClick={() => editor.abrirNuevo()} data-testid="btn-nuevo-producto">
+                  <IonIcon icon={addOutline} aria-hidden="true" />
+                  Agregar
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="ca-btn ca-btn--secundario ca-btn--bloque" onClick={handleEscanearInventario}>
+                <IonIcon icon={barcodeOutline} aria-hidden="true" />
+                Escanear para consultar
               </button>
             )}
           </section>
@@ -114,7 +220,7 @@ const Inventario: React.FC = () => {
                   activos.length
                     ? 'Ningún producto coincide con la búsqueda.'
                     : puede.editarProductos
-                      ? 'Aún no hay productos activos. Toca «Agregar producto».'
+                      ? 'Aún no hay productos activos. Toca «Agregar» o escanea un código.'
                       : 'Aún no hay productos activos.'
                 }
               />
@@ -135,6 +241,12 @@ const Inventario: React.FC = () => {
             </section>
           )}
         </div>
+
+        <EscaneoRapidoModal
+          producto={productoEscaneado}
+          onCerrar={() => setProductoEscaneado(null)}
+          onAjustar={handleAjusteRapido}
+        />
         {editor.modal}
       </IonContent>
     </IonPage>

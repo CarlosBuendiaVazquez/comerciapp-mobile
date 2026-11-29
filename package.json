@@ -13,9 +13,11 @@
     "test.db": "node supabase/tests/fase3.check.mjs && node supabase/tests/roles.check.mjs"
   },
   "dependencies": {
+    "@capacitor-mlkit/barcode-scanning": "^8.2.2",
+    "@capacitor/android": "^8.5.3",
     "@capacitor/app": "8.1.2",
     "@capacitor/core": "8.5.3",
-    "@capacitor/haptics": "8.0.2",
+    "@capacitor/haptics": "^8.0.2",
     "@capacitor/keyboard": "8.0.6",
     "@capacitor/network": "^8.0.1",
     "@capacitor/preferences": "^8.0.1",

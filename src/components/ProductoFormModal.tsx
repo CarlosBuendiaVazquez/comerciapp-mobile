@@ -1,22 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonModal, IonSpinner, IonTitle, IonToolbar } from '@ionic/react';
-import { cameraOutline, closeOutline, imageOutline, informationCircleOutline, saveOutline, trashOutline } from 'ionicons/icons';
-import type { DatosProducto, ProductoVista } from '../models/producto';
+import { barcodeOutline, cameraOutline, closeOutline, folderOpenOutline, imageOutline, informationCircleOutline, saveOutline, trashOutline } from 'ionicons/icons';
+import { CATEGORIAS_PRODUCTO, type DatosProducto, type ProductoVista } from '../models/producto';
 import type { Tienda } from '../models/perfil';
 import { comprimirImagen } from '../utils/imagen';
 import { leerPrecio } from '../utils/formato';
+import { escanearCodigo } from '../services/escaner';
 
 interface Props {
   isOpen: boolean;
-  producto: ProductoVista | null; // null = nuevo
-  /** true = Administrador: ve tienda, precio de venta y costo. */
+  producto: ProductoVista | null;
   esAdmin: boolean;
   tiendas: Tienda[];
-  /** Tienda preseleccionada al crear (la del filtro actual). */
   tiendaInicial?: string | null;
-  categorias: string[];
+  codigoInicial?: string;
+  nombreInicial?: string;
+  categoriaInicial?: string;
+  fotoInicial?: string | null;
   onCerrar: () => void;
-  /** Debe lanzar error si no se pudo guardar (se muestra en el formulario). */
   onGuardar: (datos: DatosProducto, fotoDataUrl: string | null) => Promise<void>;
 }
 
@@ -32,7 +33,7 @@ type Campos = {
 };
 type Errores = Partial<Record<keyof Campos | 'foto', string>>;
 
-const VACIO: Campos = { nombre: '', codigo_barras: '', categoria: '', cantidad: '0', stock_minimo: '5', tienda_id: '', precio_venta: '', precio_costo: '' };
+const VACIO: Campos = { nombre: '', codigo_barras: '', categoria: 'General', cantidad: '0', stock_minimo: '5', tienda_id: '', precio_venta: '', precio_costo: '' };
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const validarProducto = (c: Campos, opciones: { esAdmin?: boolean; nuevo?: boolean; activo?: boolean } = {}): Errores => {
@@ -42,7 +43,7 @@ export const validarProducto = (c: Campos, opciones: { esAdmin?: boolean; nuevo?
   else if (nombre.length > 80) e.nombre = 'Máximo 80 caracteres.';
   if (c.codigo_barras.trim() && !/^[0-9A-Za-z-]{4,32}$/.test(c.codigo_barras.trim()))
     e.codigo_barras = 'Usa solo números o letras (4 a 32).';
-  if (c.categoria.trim().length > 40) e.categoria = 'Máximo 40 caracteres.';
+  if (!c.categoria.trim()) e.categoria = 'Elige una categoría.';
   const cantidad = Number(c.cantidad);
   if (c.cantidad.trim() === '' || !Number.isInteger(cantidad) || cantidad < 0) e.cantidad = 'Usa un número entero (0 o más).';
   const minimo = Number(c.stock_minimo);
@@ -59,39 +60,72 @@ export const validarProducto = (c: Campos, opciones: { esAdmin?: boolean; nuevo?
   return e;
 };
 
-const ProductoFormModal: React.FC<Props> = ({ isOpen, producto, esAdmin, tiendas, tiendaInicial, categorias, onCerrar, onGuardar }) => {
+const ProductoFormModal: React.FC<Props> = ({
+  isOpen,
+  producto,
+  esAdmin,
+  tiendas,
+  tiendaInicial,
+  codigoInicial = '',
+  nombreInicial = '',
+  categoriaInicial = 'General',
+  fotoInicial = null,
+  onCerrar,
+  onGuardar
+}) => {
   const [campos, setCampos] = useState<Campos>(VACIO);
   const [foto, setFoto] = useState<string | null>(null);
   const [errores, setErrores] = useState<Errores>({});
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
   const nombreRef = useRef<HTMLInputElement>(null);
-  const archivoRef = useRef<HTMLInputElement>(null);
+  const camaraRef = useRef<HTMLInputElement>(null);
+  const galeriaRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrores({});
     setErrorGeneral(null);
-    setFoto(null);
+    setFoto(producto ? null : fotoInicial);
     setCampos(
       producto
         ? {
             nombre: producto.nombre,
             codigo_barras: producto.codigo_barras ?? '',
-            categoria: producto.categoria ?? '',
+            categoria: producto.categoria?.trim() || 'General',
             cantidad: String(producto.cantidad),
             stock_minimo: String(producto.stock_minimo),
             tienda_id: producto.tienda_id,
             precio_venta: producto.precio_venta != null ? String(producto.precio_venta) : '',
             precio_costo: producto.precio_costo != null ? String(producto.precio_costo) : ''
           }
-        : { ...VACIO, tienda_id: tiendaInicial ?? (tiendas.length === 1 ? tiendas[0].id : '') }
+        : {
+            ...VACIO,
+            nombre: nombreInicial,
+            codigo_barras: codigoInicial,
+            categoria: categoriaInicial || 'General',
+            cantidad: nombreInicial ? '1' : '0',
+            tienda_id: tiendaInicial ?? (tiendas.length === 1 ? tiendas[0].id : '')
+          }
     );
-  }, [isOpen, producto, tiendaInicial, tiendas]);
+  }, [isOpen, producto, tiendaInicial, tiendas, codigoInicial, nombreInicial, categoriaInicial, fotoInicial]);
 
   const set = (k: keyof Campos) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setCampos(c => ({ ...c, [k]: e.target.value }));
     if (errores[k]) setErrores(er => ({ ...er, [k]: undefined }));
+  };
+
+  const handleEscanearCodigo = async () => {
+    setErrorGeneral(null);
+    try {
+      const codigo = await escanearCodigo();
+      if (codigo) {
+        setCampos(c => ({ ...c, codigo_barras: codigo }));
+        setErrores(er => ({ ...er, codigo_barras: undefined }));
+      }
+    } catch (err) {
+      setErrorGeneral(err instanceof Error ? err.message : 'No se pudo escanear el código.');
+    }
   };
 
   const elegirFoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -120,7 +154,7 @@ const ProductoFormModal: React.FC<Props> = ({ isOpen, producto, esAdmin, tiendas
       const datos: DatosProducto = {
         nombre: campos.nombre.trim(),
         codigo_barras: campos.codigo_barras.trim() || null,
-        categoria: campos.categoria.trim() || null,
+        categoria: campos.categoria || 'General',
         cantidad: Number(campos.cantidad),
         stock_minimo: Number(campos.stock_minimo)
       };
@@ -139,6 +173,11 @@ const ProductoFormModal: React.FC<Props> = ({ isOpen, producto, esAdmin, tiendas
   };
 
   const vistaFoto = foto ?? producto?.foto_local ?? producto?.foto_url ?? null;
+
+  // Si un producto existente tiene una categoría heredada fuera de la lista fija, la mostramos para no perderla
+  const opcionesCategoria = (CATEGORIAS_PRODUCTO as readonly string[]).includes(campos.categoria)
+    ? CATEGORIAS_PRODUCTO
+    : ([campos.categoria, ...CATEGORIAS_PRODUCTO] as const);
 
   const campo = (k: keyof Campos, etiqueta: string, props: React.InputHTMLAttributes<HTMLInputElement>, ayuda?: string, requerido = false) => (
     <div className="ca-campo">
@@ -162,8 +201,18 @@ const ProductoFormModal: React.FC<Props> = ({ isOpen, producto, esAdmin, tiendas
     </div>
   );
 
+  const enfocarAlAbrir = () => {
+    if (!producto && nombreInicial) {
+      const el = document.getElementById('prod-cantidad') as HTMLInputElement | null;
+      el?.focus();
+      el?.select();
+    } else {
+      nombreRef.current?.focus();
+    }
+  };
+
   return (
-    <IonModal isOpen={isOpen} onDidDismiss={onCerrar} onDidPresent={() => nombreRef.current?.focus()}>
+    <IonModal isOpen={isOpen} onDidDismiss={onCerrar} onDidPresent={enfocarAlAbrir}>
       <IonHeader>
         <IonToolbar className="ca-header-toolbar">
           <IonTitle style={{ fontSize: 20, fontWeight: 800 }}>{producto ? 'Editar producto' : 'Nuevo producto'}</IonTitle>
@@ -181,7 +230,7 @@ const ProductoFormModal: React.FC<Props> = ({ isOpen, producto, esAdmin, tiendas
           {!esAdmin && !producto && (
             <div className="ca-aviso ca-aviso--info">
               <IonIcon icon={informationCircleOutline} aria-hidden="true" />
-              <span>Se guardará en borrador. El Administrador le pondrá precio; hasta entonces no aparece en el inventario ni se vende.</span>
+              <span>Se guardará en borrador en tu tienda asignada. El Administrador le pondrá precio; hasta entonces no aparece en el inventario ni se vende.</span>
             </div>
           )}
 
@@ -193,10 +242,15 @@ const ProductoFormModal: React.FC<Props> = ({ isOpen, producto, esAdmin, tiendas
                 {vistaFoto ? <img src={vistaFoto} alt="Foto del producto" /> : <IonIcon icon={imageOutline} aria-hidden="true" />}
               </div>
               <div className="ca-foto-campo__botones">
-                <input ref={archivoRef} id="prod-foto" type="file" accept="image/*" capture="environment" onChange={elegirFoto} />
-                <button type="button" className="ca-btn ca-btn--secundario ca-btn--chico" onClick={() => archivoRef.current?.click()}>
+                <input ref={camaraRef} id="prod-foto-camara" type="file" accept="image/*" capture="environment" onChange={elegirFoto} />
+                <input ref={galeriaRef} id="prod-foto-galeria" type="file" accept="image/*" onChange={elegirFoto} />
+                <button type="button" className="ca-btn ca-btn--secundario ca-btn--chico" onClick={() => camaraRef.current?.click()}>
                   <IonIcon icon={cameraOutline} aria-hidden="true" />
-                  {vistaFoto ? 'Cambiar foto' : 'Tomar o elegir foto'}
+                  Tomar foto
+                </button>
+                <button type="button" className="ca-btn ca-btn--secundario ca-btn--chico" onClick={() => galeriaRef.current?.click()}>
+                  <IonIcon icon={folderOpenOutline} aria-hidden="true" />
+                  Elegir de galería
                 </button>
                 {foto && (
                   <button type="button" className="ca-btn ca-btn--peligro ca-btn--chico" onClick={() => setFoto(null)}>
@@ -241,11 +295,54 @@ const ProductoFormModal: React.FC<Props> = ({ isOpen, producto, esAdmin, tiendas
             </div>
           )}
 
-          {campo('codigo_barras', 'Código de barras', { inputMode: 'numeric', autoComplete: 'off', maxLength: 32 }, 'Opcional. Ej. 7501055300075')}
-          {campo('categoria', 'Categoría', { list: 'lista-categorias', autoComplete: 'off', maxLength: 40 }, 'Ej. Bebidas, Abarrotes, Limpieza')}
-          <datalist id="lista-categorias">
-            {categorias.map(c => <option key={c} value={c} />)}
-          </datalist>
+          <div className="ca-campo">
+            <label htmlFor="prod-codigo_barras">Código de barras</label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                id="prod-codigo_barras"
+                value={campos.codigo_barras}
+                onChange={set('codigo_barras')}
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={32}
+                style={{ flex: 1 }}
+                aria-invalid={!!errores.codigo_barras}
+                aria-describedby={errores.codigo_barras ? 'prod-codigo_barras-error' : 'prod-codigo_barras-ayuda'}
+              />
+              <button
+                type="button"
+                className="ca-btn ca-btn--secundario"
+                onClick={handleEscanearCodigo}
+                aria-label="Escanear código de barras"
+                style={{ paddingInline: 14, flexShrink: 0 }}
+              >
+                <IonIcon icon={barcodeOutline} aria-hidden="true" />
+                Escanear
+              </button>
+            </div>
+            {errores.codigo_barras ? (
+              <span id="prod-codigo_barras-error" className="ca-campo__error">{errores.codigo_barras}</span>
+            ) : (
+              <span id="prod-codigo_barras-ayuda" className="ca-campo__ayuda">Opcional. Ej. 7501055300075</span>
+            )}
+          </div>
+
+          <div className="ca-campo">
+            <label htmlFor="prod-categoria">
+              Categoría <span className="ca-req" aria-hidden="true">*</span>
+            </label>
+            <select
+              id="prod-categoria"
+              value={campos.categoria}
+              onChange={set('categoria')}
+              aria-invalid={!!errores.categoria}
+            >
+              {opcionesCategoria.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+            {errores.categoria && <span className="ca-campo__error">{errores.categoria}</span>}
+          </div>
 
           <div className="ca-fila-2">
             {campo('cantidad', 'Piezas', { type: 'number', inputMode: 'numeric', min: 0, step: 1 }, undefined, true)}

@@ -1,3 +1,21 @@
+/** Categorías cerradas del catálogo. */
+export const CATEGORIAS_PRODUCTO = [
+  'Bebidas',
+  'Abarrotes',
+  'Botanas y dulces',
+  'Lácteos y refrigerados',
+  'Panadería y tortillería',
+  'Carnes y embutidos',
+  'Frutas y verduras',
+  'Limpieza del hogar',
+  'Higiene y cuidado personal',
+  'Mascotas',
+  'Papelería y varios',
+  'General'
+] as const;
+
+export type CategoriaProducto = (typeof CATEGORIAS_PRODUCTO)[number];
+
 /** Estado de un producto: el gerente lo crea en borrador y el admin lo activa con precio. */
 export type EstadoProducto = 'pendiente_precio' | 'activo';
 
